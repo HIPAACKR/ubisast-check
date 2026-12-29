@@ -18,6 +18,8 @@ code, a password or key left in it, a vulnerable package, or a Terraform, Kubern
    alarms of its own checks, and nothing else.
    Save it as the secret `UBISAST_API_KEY`. For Dependabot, save it under the Dependabot secrets too.
 3. Copy [examples/ubisast.yml](examples/ubisast.yml) to `.github/workflows/ubisast.yml` and change the marked lines.
+   They name the action by the commit of a release, so nobody can change what runs in your job. Dependabot proposes newer
+   releases (`package-ecosystem: github-actions`). `@v1` always takes the newest 1.x instead.
 4. In the branch rules of the main branch, make the job `ubisast` a required check. Without this, a failed check does
    not stop a merge.
 
