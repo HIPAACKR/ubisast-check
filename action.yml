@@ -1,0 +1,58 @@
+name: 'UbiSAST check'
+description: 'Scans the code of a pull request with UbiSAST and blocks the merge when the change adds a security weakness.'
+author: 'UbiComply'
+
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  api-key:
+    description: 'A UbiSAST API key with the scope "scan". Keep it in a repository or organization secret.'
+    required: true
+  api-url:
+    description: 'The address of your UbiSAST, for example https://ubisast.example.com. https only.'
+    required: true
+  system-id:
+    description: 'The ID of this repository in UbiSAST.'
+    required: true
+  block-on:
+    description: 'The lowest severity that blocks: critical, high, medium or low. With never the check only reports: the job does not fail, whatever happens.'
+    required: false
+    default: 'high'
+  leave-out:
+    description: 'Paths to leave out of the scan, one pattern per line (docs/, *.min.js, app/**/generated.py). Nothing in them is checked.'
+    required: false
+    default: ''
+  timeout-minutes:
+    description: 'How long to wait for the answer. No answer in this time blocks.'
+    required: false
+    default: '60'
+  comment:
+    description: 'Write the result as one comment on the pull request, updated on every push. Needs pull-requests: write.'
+    required: false
+    default: 'true'
+  github-token:
+    description: 'Used to read the list of changed files and to write the comment.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  verdict:
+    description: 'pass or block. Anything that kept the change from being checked is block.'
+  outcome:
+    description: 'checked, or why the change was not checked. The README lists the values.'
+  scan-id:
+    description: 'The ID of the check in UbiSAST, once it started.'
+  new:
+    description: 'How many findings the change adds.'
+  blocking:
+    description: 'How many of them block.'
+  fixed:
+    description: 'How many findings the change fixes.'
+
+runs:
+  using: 'node24'
+  main: 'src/main.js'
+  # Runs also when the job is cancelled (a newer push): stops the check on the server.
+  post: 'src/post.js'

@@ -1,0 +1,72 @@
+# UbiSAST check
+
+Scans the code of a pull request with UbiSAST and blocks the merge when the change adds a security weakness: in the
+code, a password or key left in it, a vulnerable package, or a Terraform, Kubernetes or Docker file.
+
+- One comment on the pull request, updated on every push: what is new, where, how to fix it, and what the change fixed.
+- Marks on the changed lines.
+- Only what the change adds can block. Findings that were there before do not, nor do accepted risks and false positives.
+- It never passes on silence: no key, no answer, an unfinished scan or an answer it does not know all block.
+
+## Set up
+
+1. Add the repository in UbiSAST and **scan its main branch once**. The check compares with that scan; without it every
+   weakness in a changed file counts as new.
+2. Create an API key with the scope `scan`. Such a key can start and cancel scans and read results, and nothing else.
+   Save it as the secret `UBISAST_API_KEY`. For Dependabot, save it under the Dependabot secrets too.
+3. Copy [examples/ubisast.yml](examples/ubisast.yml) to `.github/workflows/ubisast.yml` and change the marked lines.
+4. In the branch rules of the main branch, make the job `ubisast` a required check. Without this, a failed check does
+   not stop a merge.
+
+People who can change the workflow file can switch the check off in their own pull request. Give
+`.github/workflows/` an owner in `CODEOWNERS`, or use a required workflow of your organization.
+
+## Inputs
+
+| Input | Default | Meaning |
+|---|---|---|
+| `api-key` | required | The UbiSAST key, from a secret |
+| `api-url` | required | The address of your UbiSAST. https only |
+| `system-id` | required | The ID of this repository in UbiSAST |
+| `block-on` | `high` | The lowest severity that blocks: `critical`, `high`, `medium` or `low`. With `never` the check only reports and the job never fails |
+| `leave-out` | | Paths to leave out, one pattern per line (`docs/`, `*.min.js`). Nothing in them is checked |
+| `timeout-minutes` | `60` | How long to wait for the answer. The job's own `timeout-minutes` must be longer |
+| `comment` | `true` | Write the comment. Needs `pull-requests: write`; the result is in the job summary either way |
+| `github-token` | the job's token | Reads the list of changed files and writes the comment |
+
+## Outputs
+
+`verdict` (`pass` or `block`), `outcome`, `scan-id`, `new`, `blocking` and `fixed`. `outcome` is `checked`, or why
+the change was not checked:
+
+| Outcome | Reason |
+|---|---|
+| `not_a_pull_request` | The workflow did not start from `pull_request`. `pull_request_target` and merge queues are not supported |
+| `bad_input` | An input is missing or wrong |
+| `no_key`, `no_key_fork` | There is no key. GitHub gives no secrets to pull requests from forks: push the branch to this repository to check it |
+| `no_code` | The commit of the pull request is not checked out |
+| `too_large` | Over 200 MB packed, 600 MB unpacked or 19,000 files |
+| `key_refused`, `unknown_system`, `refused` | UbiSAST refused the key, does not know the repository, or refused the request |
+| `unreachable`, `timeout` | No answer |
+| `scan_failed`, `cancelled` | The scan did not finish |
+| `bad_answer`, `action_error` | An answer the action does not know, or an error of its own |
+
+## What is sent
+
+Every file of the checked-out commit goes to the UbiSAST at `api-url`, **also `.env` files and keys that are in the
+commit**, because finding those is part of the check. Files that are not in the commit are never sent. UbiSAST deletes
+the code of a check as soon as the check ends. Links, submodules and files over 50 MB are not sent; files over 50 MB are
+named in the comment.
+
+## Requirements
+
+A runner with git and Node 24 for actions (GitHub's own runners, or a self-hosted runner from version 2.327.1), on Linux,
+Windows or macOS. The runner must reach `api-url`. If your UbiSAST uses a certificate of your own authority, set
+`NODE_EXTRA_CA_CERTS` in the job.
+
+The action has no dependencies: what is in `src/` is all that runs.
+
+## Develop
+
+`npm test` runs the real action against a local UbiSAST and GitHub that answer as the real ones do. It needs Node 22.2 or
+later and git.
