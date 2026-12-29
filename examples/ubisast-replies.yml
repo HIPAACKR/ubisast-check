@@ -1,5 +1,6 @@
 # Copy to .github/workflows/ubisast-replies.yml. It starts the check again when somebody replies "/ubisast false alarm".
 # Optional: without it, the reply counts at the next push, or when you click "Re-run jobs" on the check.
+# Pull requests opened before this file was on the main branch need "Update branch" once.
 name: UbiSAST replies
 
 on:
