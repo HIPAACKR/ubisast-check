@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (30 December 2026)
 
 - First version: checks a pull request with UbiSAST, blocks on new weaknesses, one comment, marks on the changed lines.
 - Comments on the lines of the change, with fixes to apply, updated on every push; `line-comments: false` turns them off.
