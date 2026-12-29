@@ -1,4 +1,4 @@
-// The changed files of the pull request, and the one comment.
+// The changed files of the pull request, the one comment, and the comments on its lines.
 import { request } from './http.js';
 
 const MOST_FILES = 3000; // GitHub lists no more than this
@@ -30,7 +30,19 @@ export class GitHub {
     });
   }
 
-  /** {files} or {why}: without a complete list none is used, and every new finding counts for the change. */
+  /** Every entry of a list, or null when GitHub did not give all of it. */
+  async all(path) {
+    const out = [];
+    for (let page = 1; page <= 30; page += 1) {
+      const res = await this.call('GET', `${path}?per_page=100&page=${page}`);
+      if (res.status !== 200 || !Array.isArray(res.body)) return null;
+      out.push(...res.body);
+      if (res.body.length < 100) return out;
+    }
+    return null;
+  }
+
+  /** {files, patches} or {why}: without a complete list none is used, and every new finding counts for the change. */
   async changedFiles(number, expected) {
     if (expected > MOST_FILES) return { why: `the change touches ${expected} files` };
     const files = [];
@@ -44,23 +56,85 @@ export class GitHub {
     const names = files.filter((f) => f.status !== 'removed').map((f) => f.filename);
     if (!names.every(plain)) return { why: 'a changed file has a name that cannot be sent' };
     if (names.length > MOST_NAMED || names.join('\n').length > MOST_TEXT) return { why: 'the list is too long' };
-    return { files: names };
+    // No patch for a binary or a very large file: nothing in it can take a comment.
+    return { files: names, patches: new Map(files.filter((f) => f.patch).map((f) => [f.filename, f.patch])) };
   }
 
   /** Write the comment, or update the one this check wrote before. */
   async comment(number, marker, body) {
-    let mine = null;
-    for (let page = 1; page <= 20 && !mine; page += 1) {
-      const res = await this.call('GET', `/issues/${number}/comments?per_page=100&page=${page}`);
-      if (res.status !== 200 || !Array.isArray(res.body)) break;
-      // The marker alone is no proof: anyone can write it, and a token may edit other people's comments.
-      mine = res.body.find((c) => c.user?.type === 'Bot' && c.body?.startsWith(marker));
-      if (res.body.length < 100) break;
-    }
+    // The marker alone is no proof: anyone can write it, and a token may edit other people's comments.
+    const mine = (await this.all(`/issues/${number}/comments`))?.find(
+      (c) => c.user?.type === 'Bot' && c.body?.startsWith(marker),
+    );
     if (mine) {
       const res = await this.call('PATCH', `/issues/comments/${mine.id}`, { body });
       if (res.status === 200) return res;
     }
     return this.call('POST', `/issues/${number}/comments`, { body });
+  }
+
+  /**
+   * One comment per problem on the line it is about: new ones as one review (one mail for people), those that are
+   * there already updated, those of problems that are gone marked as gone.
+   *
+   * `wanted`: [{ key, path, from, to, body }]. `still`: the keys of every problem the check found, or null when it
+   * did not finish and so cannot say that anything is gone. Returns the address of each comment by key, or null when
+   * GitHub refused.
+   */
+  async lineComments(number, commit, marker, wanted, still) {
+    const lead = `${marker.replace(/ -->$/, '')} `;
+    const there = await this.all(`/pulls/${number}/comments`);
+    if (!there) return null;
+    const keyOf = (c) => (c.body?.startsWith(lead) ? c.body.slice(lead.length).split(' ')[0] : null);
+    const mine = there.filter((c) => c.user?.type === 'Bot' && keyOf(c));
+    const written = (w) => `${lead}${w.key} -->\n${w.body}`;
+    const urls = new Map();
+    const used = new Set();
+    const fresh = [];
+    for (const w of wanted) {
+      // "line" is null once a later push changed the line under the comment.
+      const old = mine.find((c) => keyOf(c) === w.key && c.path === w.path && c.line === w.to);
+      if (!old) {
+        fresh.push(w);
+        continue;
+      }
+      used.add(old.id);
+      if (old.body !== written(w)) await this.call('PATCH', `/pulls/comments/${old.id}`, { body: written(w) });
+      urls.set(w.key, old.html_url);
+    }
+    let refused = false;
+    if (fresh.length) {
+      const asked = fresh.map((w) => ({
+        path: w.path,
+        side: 'RIGHT',
+        line: w.to,
+        ...(w.from < w.to ? { start_line: w.from, start_side: 'RIGHT' } : {}),
+        body: written(w),
+      }));
+      const review = await this.call('POST', `/pulls/${number}/reviews`, { commit_id: commit, event: 'COMMENT', comments: asked });
+      let posted = [];
+      if (review.status === 200) {
+        posted = (await this.all(`/pulls/${number}/reviews/${review.body?.id}/comments`)) ?? [];
+        for (const w of fresh) urls.set(w.key, urls.get(w.key) ?? null);
+      } else if (review.status === 422) {
+        // One line GitHub does not take refuses the whole review.
+        for (const c of asked) {
+          const res = await this.call('POST', `/pulls/${number}/comments`, { commit_id: commit, ...c });
+          if (res.status === 201) posted.push(res.body);
+        }
+      } else {
+        refused = true;
+      }
+      for (const c of posted) if (keyOf(c ?? {})) urls.set(keyOf(c), c.html_url);
+    }
+    for (const c of mine) {
+      if (used.has(c.id) || !still) continue;
+      const [first, title = ''] = c.body.split('\n');
+      const words = still.has(keyOf(c)) ? 'Moved, see the newer comment' : `No longer found in ${commit.slice(0, 7)}`;
+      if (title.startsWith('**No longer found') || title.startsWith('**Moved')) continue;
+      if (still.has(keyOf(c)) && !urls.has(keyOf(c))) continue;
+      await this.call('PATCH', `/pulls/comments/${c.id}`, { body: `${first}\n**${words}.**\n\n${title}` });
+    }
+    return refused ? null : urls;
   }
 }

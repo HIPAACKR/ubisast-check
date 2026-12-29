@@ -5,7 +5,7 @@ on: pull_request
 
 permissions:
   contents: read
-  pull-requests: write # for the comment
+  pull-requests: write # for the comments
 
 # A new push replaces the check of the push before it.
 concurrency:

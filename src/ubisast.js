@@ -1,4 +1,4 @@
-// The part of the UbiSAST API a check needs: start, follow, cancel.
+// The part of the UbiSAST API a check needs: start, follow, read the report, cancel.
 import { openAsBlob } from 'node:fs';
 import { NotChecked } from './outcomes.js';
 import { passing, pause, request, wait } from './http.js';
@@ -79,6 +79,20 @@ export class UbiSAST {
         throw refused(res);
       }
       await wait(Math.min(s * 1000, Math.max(deadline - Date.now(), 0)));
+    }
+  }
+
+  /** What the report says about each finding: fingerprint -> finding. Null without one: the answer stands alone. */
+  async report(id) {
+    for (let attempt = 1; ; attempt += 1) {
+      const res = await request(`${this.url}/v1/scans/${encodeURIComponent(id)}/report`, { headers: this.headers });
+      const found = res.status === 200 && Array.isArray(res.body?.findings) ? res.body.findings : null;
+      if (found) return new Map(found.filter((f) => typeof f?.fingerprint === 'string').map((f) => [f.fingerprint, f]));
+      if (!passing(res.status) || attempt >= 3) {
+        log(`The report could not be read (${said(res)}), so the comments hold less detail.`);
+        return null;
+      }
+      await wait(pause(res, attempt, this.base) * 1000);
     }
   }
 

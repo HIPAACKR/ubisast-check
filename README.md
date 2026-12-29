@@ -3,8 +3,10 @@
 Scans the code of a pull request with UbiSAST and blocks the merge when the change adds a security weakness: in the
 code, a password or key left in it, a vulnerable package, or a Terraform, Kubernetes or Docker file.
 
-- One comment on the pull request, updated on every push: what is new, where, how to fix it, and what the change fixed.
-- Marks on the changed lines.
+- One comment on the pull request, updated on every push: what is new, where, and what the change fixed.
+- A comment on the line of each new problem: why it is one and how to fix it. Where UbiSAST has a fix it could check,
+  GitHub shows it with a button to apply it. Read it first: it was checked, not run.
+- All known vulnerabilities of a package are one problem, with the one version that fixes them.
 - Only what the change adds can block. Findings that were there before do not, nor do accepted risks and false positives.
 - It never passes on silence: no key, no answer, an unfinished scan or an answer it does not know all block.
 
@@ -32,12 +34,13 @@ People who can change the workflow file can switch the check off in their own pu
 | `leave-out` | | Paths to leave out, one pattern per line (`docs/`, `*.min.js`). Nothing in them is checked |
 | `timeout-minutes` | `60` | How long to wait for the answer. The job's own `timeout-minutes` must be longer |
 | `comment` | `true` | Write the comment. Needs `pull-requests: write`; the result is in the job summary either way |
-| `github-token` | the job's token | Reads the list of changed files and writes the comment |
+| `line-comments` | `true` | Explain each new problem in a comment on its line, the 20 most severe. Needs `pull-requests: write`. GitHub takes comments only on lines the diff shows; a problem elsewhere is explained in the comment |
+| `github-token` | the job's token | Reads the list of changed files and writes the comments. Keep the job's own: the action only updates comments written by a bot |
 
 ## Outputs
 
 `verdict` (`pass` or `block`), `outcome`, `scan-id`, `new`, `blocking` and `fixed`. `outcome` is `checked`, or why
-the change was not checked:
+the change was not checked. `new`, `blocking` and `fixed` count findings: a package with five vulnerabilities is five.
 
 | Outcome | Reason |
 |---|---|

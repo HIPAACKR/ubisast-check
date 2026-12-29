@@ -3,13 +3,15 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as gh from './actions.js';
+import { SEVERITIES, blocks, place, problems } from './findings.js';
 import { GitHub } from './github.js';
 import { NotChecked, OUTCOMES } from './outcomes.js';
-import { headOf, pack } from './pack.js';
-import { SEVERITIES, blocks, markdown, markerOf, marks } from './report.js';
+import { git, headOf, pack } from './pack.js';
+import { card, markdown, markerOf, marks } from './report.js';
 import { UbiSAST } from './ubisast.js';
 
 export const LEVELS = [...SEVERITIES, 'never'];
+const MOST_ON_LINES = 20; // more would bury the change
 
 export function addressOf(value) {
   let url;
@@ -133,16 +135,55 @@ async function look(env, r) {
     }
     r.outcome = 'checked';
     r.verdict = r.change.verdict;
+    r.problems = problems(r.change.new, null, r.blockOn);
+    // From here on it is only about how the answer is shown. Nothing below can change the verdict.
+    try {
+      if (r.change.new.length) {
+        const list = problems(r.change.new, await server.report(r.scanId), r.blockOn);
+        const read = async (file) => (await git(cwd, 'cat-file', 'blob', `${head}:${file}`).catch(() => null))?.toString('utf8').split(/\r?\n/);
+        r.problems = await place(list, changed.patches ?? new Map(), read);
+      }
+    } catch (error) {
+      gh.log(`The details could not be prepared: ${error?.stack ?? error}`);
+    }
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+const on = (name, env) => gh.input(name, env).toLowerCase() !== 'false';
+
+/** The comment, the comments on the lines, the job summary and the marks. */
+async function tell(env, r) {
+  const marker = markerOf(env.GITHUB_WORKFLOW ?? '', env.GITHUB_JOB ?? '', gh.input('system-id', env));
+  const write = () => r.github.comment(r.pr.number, marker, `${marker}\n${markdown(r)}`);
+  const needs = 'It needs "pull-requests: write"; the result is in the job summary.';
+  if (r.pr && r.commit) r.blob = `${env.GITHUB_SERVER_URL || 'https://github.com'}/${r.pr.head.repo?.full_name}/blob/${r.commit}`;
+  if (r.pr && on('comment', env)) {
+    // The comment first, so it stands above those on the lines; then once more, with links to them.
+    const res = await write();
+    if (![200, 201].includes(res.status)) gh.warn(`The comment could not be written (HTTP ${res.status}). ${needs}`);
+  }
+  if (r.pr && r.outcome === 'checked' && on('line-comments', env)) {
+    const wanted = r.problems.filter((p) => p.at).slice(0, MOST_ON_LINES);
+    const body = (p) => card(p, r, { inline: true });
+    const still = r.change.incomplete.length ? null : new Set(r.problems.map((p) => p.key));
+    const urls = await r.github.lineComments(
+      r.pr.number, r.commit, marker, wanted.map((p) => ({ key: p.key, ...p.at, body: body(p) })), still,
+    );
+    if (!urls) gh.warn(`The comments on the changed lines could not be written. ${needs}`);
+    for (const p of wanted) p.url = urls?.get(p.key) ?? null;
+    if (urls?.size && on('comment', env)) await write();
+  }
+  for (const [level, message, where] of marks(r)) gh.command(level, message, where);
+  gh.summary(markdown(r, { full: true }));
 }
 
 /** Run the check, tell people, and return the exit code. */
 export async function main(env = process.env) {
   const wanted = gh.input('block-on', env).toLowerCase() || 'high';
   const known = LEVELS.includes(wanted);
-  const r = { outcome: 'action_error', verdict: 'block', blockOn: known ? wanted : 'high', notes: [], change: null };
+  const r = { outcome: 'action_error', verdict: 'block', blockOn: known ? wanted : 'high', notes: [], change: null, problems: [] };
   const token = gh.input('github-token', env);
   gh.mask(gh.input('api-key', env));
   gh.mask(token);
@@ -155,21 +196,14 @@ export async function main(env = process.env) {
     r.outcome = plain ? error.outcome : 'action_error';
     r.verdict = 'block';
     r.change = null;
+    r.problems = [];
     r.detail = plain ? error.detail : '';
     if (!plain) gh.log(`The action failed: ${error?.stack ?? error}`);
   }
   gh.saveState('ended', 'yes');
 
-  const body = markdown(r);
-  for (const [level, message, where] of marks(r)) gh.command(level, message, where);
-  gh.summary(body);
-  if (gh.input('comment', env).toLowerCase() !== 'false' && r.pr) {
-    const marker = markerOf(env.GITHUB_WORKFLOW ?? '', env.GITHUB_JOB ?? '', gh.input('system-id', env));
-    const res = await r.github.comment(r.pr.number, marker, `${marker}\n${body}`);
-    if (![200, 201].includes(res.status)) {
-      gh.warn(`The comment could not be written (HTTP ${res.status}). It needs "pull-requests: write"; the result is in the job summary.`);
-    }
-  }
+  // A mistake in how the answer is shown must not change it.
+  await tell(env, r).catch((error) => gh.warn(`The result could not be shown in full: ${error?.stack ?? error}`));
   gh.output('verdict', r.verdict);
   gh.output('outcome', r.outcome);
   gh.output('scan-id', r.scanId);

@@ -58,6 +58,17 @@ const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 };
+/** The line numbers of the new file in each part of a diff. */
+const hunks = (patch = '') =>
+  patch.split(/^(?=@@ )/m).filter(Boolean).map((part) => {
+    const from = Number(/\+(\d+)/.exec(part)[1]);
+    return part.split('\n').slice(1).filter((l) => /^[ +]/.test(l)).map((_, i) => from + i);
+  });
+/** The diff of a new file. */
+export const added = (text) => {
+  const lines = text.replace(/\n$/, '').split('\n');
+  return `@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}`;
+};
 const error = (code, message = code) => ({ detail: { code, message } });
 
 export const finding = (more = {}) => ({
@@ -86,6 +97,9 @@ export async function run({
   changedStatus = 200,
   comments = [],
   commentStatus = 201,
+  lineComments = [],
+  lineStatus = 200,
+  report = 404,
   inputs = {},
   event = {},
   eventName = 'pull_request',
@@ -93,7 +107,7 @@ export async function run({
   killAfterStart = false,
 } = {}) {
   const r = repo(files, setup);
-  const seen = { starts: [], polls: 0, cancels: 0, comments: [], patched: [], keys: new Set() };
+  const seen = { starts: [], polls: 0, cancels: 0, comments: [], patched: [], reviews: [], lines: [], keys: new Set() };
   const id = '11111111-2222-3333-4444-555555555555';
   let started;
   const startedOnce = new Promise((resolve) => (started = resolve));
@@ -114,6 +128,9 @@ export async function run({
       seen.cancels += 1;
       return send(res, 200, { id, status: 'cancelled' });
     }
+    if (req.url.endsWith('/report')) {
+      return typeof report === 'number' ? send(res, report, error('no_report')) : send(res, 200, { findings: report });
+    }
     const a = answers[Math.min(seen.polls, answers.length - 1)];
     seen.polls += 1;
     if (typeof a === 'number') return send(res, a, a === 404 ? error('not_found') : {});
@@ -125,14 +142,45 @@ export async function run({
       const page = Number(url.searchParams.get('page'));
       return send(res, changedStatus, changedStatus === 200 ? changed.slice((page - 1) * 100, page * 100) : {});
     }
-    if (req.method === 'GET') return send(res, 200, comments);
+    if (commentStatus === 403 && req.method !== 'GET') return send(res, 403, {});
+    const page = Number(url.searchParams.get('page'));
+    const list = (all) => send(res, 200, all.slice((page - 1) * 100, page * 100));
+    const [, , , , kind, number, sub, review] = url.pathname.split('/');
+    if (req.method === 'GET') {
+      if (kind === 'issues') return list(comments);
+      if (sub === 'reviews') return list(seen.lines.filter((c) => c.review === Number(review)));
+      return list([...lineComments, ...seen.lines]);
+    }
     const body = JSON.parse((await read(req)).toString());
     if (req.method === 'PATCH') {
       seen.patched.push([url.pathname, body.body]);
       return send(res, 200, {});
     }
-    seen.comments.push(body.body);
-    return send(res, commentStatus, {});
+    if (kind === 'issues') {
+      seen.comments.push(body.body);
+      // Written once more with links: GitHub now has it.
+      comments = [...comments, { id: 900 + seen.comments.length, user: { type: 'Bot' }, body: body.body }];
+      return send(res, 201, {});
+    }
+    // As GitHub does: a comment outside the lines of the diff refuses everything that was sent with it.
+    const taken = (c) => {
+      const file = changed.find((f) => f.filename === c.path);
+      const hunk = hunks(file?.patch).find((h) => h.includes(c.line));
+      return c.side === 'RIGHT' && c.body && hunk && (c.start_line === undefined || (c.start_line < c.line && hunk.includes(c.start_line)));
+    };
+    const add = (c, of) => {
+      const id = 500 + seen.lines.length;
+      seen.lines.push({ ...c, id, review: of, user: { type: 'Bot' }, html_url: `https://github.example/pull/${number}#r${id}` });
+      return seen.lines.at(-1);
+    };
+    if (sub === 'reviews') {
+      seen.reviews.push(body);
+      if (lineStatus !== 200) return send(res, lineStatus, {});
+      if (!body.comments.every(taken)) return send(res, 422, {});
+      for (const c of body.comments) add(c, 77);
+      return send(res, 200, { id: 77 });
+    }
+    return taken(body) ? send(res, 201, add(body, 78)) : send(res, 422, {});
   });
 
   const temp = mkdtempSync(join(tmpdir(), 'uc-run-'));
@@ -146,12 +194,12 @@ export async function run({
   };
   const all = {
     'api-key': KEY, 'api-url': ubisast.url, 'system-id': 'acme-app', 'block-on': 'high', 'timeout-minutes': '60',
-    comment: 'true', 'github-token': 'ghs_test', ...inputs,
+    comment: 'true', 'line-comments': 'true', 'github-token': 'ghs_test', ...inputs,
   };
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: temp, TEMP: temp, TMPDIR: temp,
     ...Object.fromEntries(Object.entries(all).map(([k, v]) => [`INPUT_${k.toUpperCase()}`, v])),
-    GITHUB_API_URL: github.url, GITHUB_REPOSITORY: 'acme/app', GITHUB_EVENT_NAME: eventName, GITHUB_WORKSPACE: r.dir,
+    GITHUB_API_URL: github.url, GITHUB_SERVER_URL: 'https://github.example', GITHUB_REPOSITORY: 'acme/app', GITHUB_EVENT_NAME: eventName, GITHUB_WORKSPACE: r.dir,
     GITHUB_SHA: sha ?? r.head, GITHUB_WORKFLOW: 'security', GITHUB_JOB: 'ubisast', RUNNER_TEMP: temp,
     GITHUB_EVENT_PATH: file('event.json', JSON.stringify(eventName === 'push' ? {} : { pull_request: pr })),
     GITHUB_OUTPUT: file('output'), GITHUB_STATE: file('state'), GITHUB_STEP_SUMMARY: file('summary'),
