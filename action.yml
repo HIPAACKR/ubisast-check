@@ -32,8 +32,12 @@ inputs:
     description: 'Write the result as one comment on the pull request, updated on every push. Needs pull-requests: write.'
     required: false
     default: 'true'
+  line-comments:
+    description: 'Also explain each new problem in a comment on its line, with a fix to apply where there is one. Needs pull-requests: write.'
+    required: false
+    default: 'true'
   github-token:
-    description: 'Used to read the list of changed files and to write the comment.'
+    description: 'Used to read the list of changed files and to write the comments.'
     required: false
     default: ${{ github.token }}
 

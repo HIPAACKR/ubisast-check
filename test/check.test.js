@@ -11,7 +11,7 @@ describe('the answer decides the job', at, () => {
     assert.equal(r.code, 0, r.out);
     assert.deepEqual(r.outputs, { verdict: 'pass', outcome: 'checked', 'scan-id': r.id, new: '0', blocking: '0', fixed: '0' });
     assert.equal(r.seen.comments.length, 1);
-    assert.match(r.seen.comments[0], /## UbiSAST passed this change: no new findings/);
+    assert.match(r.seen.comments[0], /### UbiSAST passed this change\n\n> \[!TIP\]\n> \*\*No new problems in this change\.\*\*/);
     assert.match(r.out, /Code, 40%/);
     assert.equal(r.seen.cancels, 0);
     assert.equal(r.form.check, 'true');
@@ -28,31 +28,32 @@ describe('the answer decides the job', at, () => {
     const r = await run({ answers: done({ verdict: 'block', blocking: 1, new: [more, finding()], fixed: [{ title: 'Old MD5', severity: 'medium' }], elsewhere: 2 }) });
     assert.equal(r.code, 1);
     assert.match(r.out, /::error file=app\/db.py,line=7,endLine=8,title=UbiSAST%2C high::SQL built from user input%0AUse query parameters\./);
-    assert.match(r.out, /::warning file=app\/e.py,line=2,title=UbiSAST%2C low::/);
+    assert.match(r.out, /::warning file=app\/e.py,line=2,endLine=2,title=UbiSAST%2C low::/);
     const c = r.seen.comments[0];
-    assert.match(c, /## UbiSAST blocked this change: 1 new finding at high or above/);
+    assert.match(c, /### UbiSAST blocked this change\n\n> \[!CAUTION\]\n> \*\*1 new problem at high or above\*\* \(1 high\)/);
+    assert.match(c, /1 new problem below high, does not block/);
     assert.ok(c.indexOf('SQL built') < c.indexOf('Verbose error'), 'worst first');
     assert.match(c, /Not confirmed yet/);
-    assert.match(c, /Fixed by this change: 1 \(Old MD5\)/);
-    assert.match(c, /2 more findings in files this change does not touch/);
+    assert.match(c, /Fixed by this change: 1\*\* \(Old MD5\)/);
+    assert.match(c, /2 more problems in files this change does not touch/);
     assert.equal(r.outputs.blocking, '1');
   });
 
   it('blocks when a tool did not finish', async () => {
     const r = await run({ answers: done({ verdict: 'block', incomplete: ['ai_review did not finish (3 files: time limit)'] }) });
     assert.equal(r.code, 1);
-    assert.match(r.seen.comments[0], /## UbiSAST blocked this change: the check did not finish/);
+    assert.match(r.seen.comments[0], /### UbiSAST blocked this change\n\n> \[!WARNING\]\n> \*\*The check did not finish, so this is not a pass:\*\*/);
     assert.match(r.seen.comments[0], /ai&#95;review did not finish/);
   });
 
   it('only reports with block-on never, also when nothing was checked', async () => {
     const r = await run({ inputs: { 'block-on': 'never' }, answers: done({ block_on: 'never', new: [finding()] }) });
     assert.equal(r.code, 0);
-    assert.match(r.seen.comments[0], /UbiSAST passed this change: 1 new finding to look at/);
+    assert.match(r.seen.comments[0], /### UbiSAST passed this change[^]*1 smaller problem to look at/);
     const down = await run({ inputs: { 'block-on': 'never' }, answers: [{ status: 'failed', error_code: 'timed_out' }] });
     assert.equal(down.code, 0);
     assert.equal(down.outputs.verdict, 'block');
-    assert.match(down.seen.comments[0], /## UbiSAST did not check this change/);
+    assert.match(down.seen.comments[0], /### UbiSAST did not check this change\n\n> \[!WARNING\]/);
   });
 });
 
@@ -94,7 +95,7 @@ describe('no answer is never a pass', at, () => {
       assert.equal(r.code, 1, r.out);
       assert.equal(r.outputs.outcome, outcome, r.out);
       assert.equal(r.outputs.verdict, 'block');
-      assert.match(r.summary, /## UbiSAST blocked this change, it was not checked/);
+      assert.match(r.summary, /### UbiSAST blocked this change: it was not checked\n\n> \[!CAUTION\]/);
       if (words) assert.match(r.summary, words);
       const stopped = ['timeout', 'unreachable'].includes(outcome) && r.outputs['scan-id'];
       assert.equal(r.seen.cancels, stopped ? 1 : 0);
@@ -202,7 +203,7 @@ describe('text from the code', at, () => {
     assert.ok(!r.out.split('\n').some((l) => l.trimStart().startsWith('::set-output')));
     const c = r.seen.comments[0];
     assert.ok(!/<img|\]\(|@octocat|b#12|&#35;12|http:\/\//.test(c), c);
-    assert.equal(c.split('\n').find((l) => l.startsWith('| **High**')).split('|').length, 6);
+    assert.equal(c.split('\n').find((l) => l.startsWith('| 🟠 High')).split('|').length, 5);
   });
 
   it('is cut to what GitHub takes', async () => {
@@ -210,7 +211,7 @@ describe('text from the code', at, () => {
     const r = await run({ answers: done({ verdict: 'block', blocking: 400, new: many }) });
     assert.equal(r.code, 1);
     assert.ok(r.seen.comments[0].length < 65_000, String(r.seen.comments[0].length));
-    assert.match(r.seen.comments[0], /400 new findings/);
+    assert.match(r.seen.comments[0], /400 new problems/);
     assert.equal(r.out.match(/^::error file=/gm).length, 10);
   });
 });
