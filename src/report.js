@@ -88,7 +88,8 @@ export function card(p, r, { inline = false } = {}) {
     out.push(...folded(count(p.advisories.length, 'known vulnerability', 'known vulnerabilities'), [...rows, '']));
   }
   const foot = [
-    p.blocks ? 'Blocks this pull request.' : 'Does not block.',
+    // GitHub signs the comment as github-actions, so it says itself who found this.
+    `<b>Found by UbiSAST.</b> ${p.blocks ? 'Blocks this pull request.' : 'Does not block.'}`,
     p.confirmed ? '' : 'Not confirmed yet: read the code before you change it.',
     suggestion ? (p.package ? 'Test the new version before you merge.' : checked) : '',
     cweLink(p.cwe) && `${cweLink(p.cwe)}.`,
