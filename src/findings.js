@@ -29,6 +29,7 @@ function single(f) {
   const secret = f.layer === 'secrets'; // nothing next to a secret is repeated
   return {
     key: hash(f.fingerprint),
+    fingerprints: [f.fingerprint],
     title: f.title,
     severity: f.severity,
     confirmed: f.confirmed,
@@ -61,7 +62,9 @@ function ofPackage(members) {
   const used = members.filter((m) => m.package.known_exploited).length;
   return {
     ...single(first),
-    key: hash('package', p.ecosystem, p.name, p.version, first.location?.file ?? ''),
+    // With its vulnerabilities: what somebody said about these does not hold for one that is found later.
+    key: hash('package', p.ecosystem, p.name, p.version, first.location?.file ?? '', ...members.map((m) => m.fingerprint).sort()),
+    fingerprints: members.map((m) => m.fingerprint),
     title: `${p.name} ${p.version} has ${members.length === 1 ? 'a known vulnerability' : `${members.length} known vulnerabilities`}`,
     confirmed: members.every((m) => m.confirmed),
     place: first.location?.file ?? first.place,
@@ -97,6 +100,7 @@ export function problems(found, report, blockOn) {
     count: members.length,
     at: null,
     url: null,
+    called: null,
   }));
 }
 

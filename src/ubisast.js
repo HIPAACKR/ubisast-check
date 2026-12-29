@@ -1,4 +1,4 @@
-// The part of the UbiSAST API a check needs: start, follow, read the report, cancel.
+// The part of the UbiSAST API a check needs: start, follow, read the report, pass on false alarms, cancel.
 import { openAsBlob } from 'node:fs';
 import { NotChecked } from './outcomes.js';
 import { passing, pause, request, wait } from './http.js';
@@ -92,6 +92,21 @@ export class UbiSAST {
         log(`The report could not be read (${said(res)}), so the comments hold less detail.`);
         return null;
       }
+      await wait(pause(res, attempt, this.base) * 1000);
+    }
+  }
+
+  /** The check answers again without these findings: [{fingerprint, reason}]. Throws unless it did. */
+  async falseAlarms(id, findings) {
+    for (let attempt = 1; ; attempt += 1) {
+      const res = await request(`${this.url}/v1/scans/${encodeURIComponent(id)}/false-alarms`, {
+        method: 'PUT',
+        headers: { ...this.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ findings }),
+        timeout: 30_000,
+      });
+      if (res.status === 200 && Array.isArray(res.body?.change?.false_alarms)) return res.body;
+      if (!passing(res.status) || attempt >= this.tries) throw new Error(said(res));
       await wait(pause(res, attempt, this.base) * 1000);
     }
   }

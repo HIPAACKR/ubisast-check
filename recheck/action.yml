@@ -1,0 +1,13 @@
+name: 'UbiSAST check again'
+description: 'Starts the UbiSAST check of a pull request again when somebody replied "/ubisast false alarm".'
+author: 'UbiComply'
+
+inputs:
+  github-token:
+    description: 'Needs actions: write to start the job again, and pull-requests: write to mark the reply as seen.'
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: 'node24'
+  main: '../src/recheck.js'

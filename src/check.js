@@ -7,7 +7,8 @@ import { SEVERITIES, blocks, place, problems } from './findings.js';
 import { GitHub } from './github.js';
 import { NotChecked, OUTCOMES } from './outcomes.js';
 import { git, headOf, pack } from './pack.js';
-import { card, markdown, markerOf, marks } from './report.js';
+import { calledFalse } from './replies.js';
+import { card, markdown, markerOf, marks, settled } from './report.js';
 import { UbiSAST } from './ubisast.js';
 
 export const LEVELS = [...SEVERITIES, 'never'];
@@ -136,13 +137,14 @@ async function look(env, r) {
     r.outcome = 'checked';
     r.verdict = r.change.verdict;
     r.problems = problems(r.change.new, null, r.blockOn);
+    if (!r.change.new.length) return;
+    const report = await server.report(r.scanId).catch(() => null);
+    await listen(env, r, server, report);
     // From here on it is only about how the answer is shown. Nothing below can change the verdict.
     try {
-      if (r.change.new.length) {
-        const list = problems(r.change.new, await server.report(r.scanId), r.blockOn);
-        const read = async (file) => (await git(cwd, 'cat-file', 'blob', `${head}:${file}`).catch(() => null))?.toString('utf8').split(/\r?\n/);
-        r.problems = await place(list, changed.patches ?? new Map(), read);
-      }
+      const list = problems(r.change.new, report, r.blockOn);
+      const read = async (file) => (await git(cwd, 'cat-file', 'blob', `${head}:${file}`).catch(() => null))?.toString('utf8').split(/\r?\n/);
+      r.problems = await place(list, changed.patches ?? new Map(), read);
     } catch (error) {
       gh.log(`The details could not be prepared: ${error?.stack ?? error}`);
     }
@@ -151,12 +153,38 @@ async function look(env, r) {
   }
 }
 
+const markerFor = (env) => markerOf(env.GITHUB_WORKFLOW ?? '', env.GITHUB_JOB ?? '', gh.input('system-id', env));
+
+/** What people called a false alarm on the pull request. UbiSAST answers again without it; the verdict stays its own.
+ * When anything goes wrong here, the answer it gave before stands. */
+async function listen(env, r, server, report) {
+  try {
+    const list = problems(r.change.new, report, r.blockOn);
+    const { called, notes } = await calledFalse(r.github, r.pr.number, markerFor(env), new Set(list.map((p) => p.key)));
+    r.notes.push(...notes);
+    const wrong = list.filter((p) => called.has(p.key));
+    if (!wrong.length) return;
+    const findings = wrong.flatMap((p) => p.fingerprints.map((fingerprint) => ({ fingerprint, reason: called.get(p.key).reason })));
+    const change = answerOf(await server.falseAlarms(r.scanId, findings), r.blockOn);
+    r.change = change;
+    r.verdict = change.verdict;
+    r.called = wrong.map((p) => ({ ...p, called: called.get(p.key) }));
+    r.problems = problems(change.new, null, r.blockOn);
+    gh.log(`Called a false alarm by a person: ${r.called.length}.`);
+  } catch (error) {
+    gh.log(`The replies could not be used: ${error?.stack ?? error}`);
+    r.notes.push('The replies on this pull request could not be used, so no false alarm counts. The job log says why.');
+  }
+}
+
 const on = (name, env) => gh.input(name, env).toLowerCase() !== 'false';
 
 /** The comment, the comments on the lines, the job summary and the marks. */
 async function tell(env, r) {
-  const marker = markerOf(env.GITHUB_WORKFLOW ?? '', env.GITHUB_JOB ?? '', gh.input('system-id', env));
-  const write = () => r.github.comment(r.pr.number, marker, `${marker}\n${markdown(r)}`);
+  const marker = markerFor(env);
+  // The run, so a reply can start it again (recheck.js).
+  const run = /^\d+$/.test(env.GITHUB_RUN_ID ?? '') ? `\n<!-- run ${env.GITHUB_RUN_ID} -->` : '';
+  const write = () => r.github.comment(r.pr.number, marker, `${marker}\n${markdown(r)}${run}`);
   const needs = 'It needs "pull-requests: write"; the result is in the job summary.';
   if (r.pr && r.commit) r.blob = `${env.GITHUB_SERVER_URL || 'https://github.com'}/${r.pr.head.repo?.full_name}/blob/${r.commit}`;
   if (r.pr && on('comment', env)) {
@@ -170,9 +198,10 @@ async function tell(env, r) {
     const still = r.change.incomplete.length ? null : new Set(r.problems.map((p) => p.key));
     const urls = await r.github.lineComments(
       r.pr.number, r.commit, marker, wanted.map((p) => ({ key: p.key, ...p.at, body: body(p) })), still,
+      new Map(r.called.map((p) => [p.key, settled(p)])),
     );
     if (!urls) gh.warn(`The comments on the changed lines could not be written. ${needs}`);
-    for (const p of wanted) p.url = urls?.get(p.key) ?? null;
+    for (const p of [...wanted, ...r.called]) p.url = urls?.get(p.key) ?? null;
     if (urls?.size && on('comment', env)) await write();
   }
   for (const [level, message, where] of marks(r)) gh.command(level, message, where);
@@ -183,11 +212,11 @@ async function tell(env, r) {
 export async function main(env = process.env) {
   const wanted = gh.input('block-on', env).toLowerCase() || 'high';
   const known = LEVELS.includes(wanted);
-  const r = { outcome: 'action_error', verdict: 'block', blockOn: known ? wanted : 'high', notes: [], change: null, problems: [] };
+  const r = { outcome: 'action_error', verdict: 'block', blockOn: known ? wanted : 'high', notes: [], change: null, problems: [], called: [] };
   const token = gh.input('github-token', env);
   gh.mask(gh.input('api-key', env));
   gh.mask(token);
-  r.github = new GitHub(token, env.GITHUB_REPOSITORY, env.GITHUB_API_URL);
+  r.github = new GitHub(token, env.GITHUB_REPOSITORY, env.GITHUB_API_URL, env.GITHUB_GRAPHQL_URL);
   try {
     if (!known) throw new NotChecked('bad_input', `block-on must be one of ${LEVELS.join(', ')}.`);
     await look(env, r);
@@ -197,6 +226,7 @@ export async function main(env = process.env) {
     r.verdict = 'block';
     r.change = null;
     r.problems = [];
+    r.called = [];
     r.detail = plain ? error.detail : '';
     if (!plain) gh.log(`The action failed: ${error?.stack ?? error}`);
   }
@@ -210,6 +240,7 @@ export async function main(env = process.env) {
   gh.output('new', r.change?.new.length);
   gh.output('blocking', r.change?.blocking);
   gh.output('fixed', r.change?.fixed.length);
+  gh.output('false-alarms', r.change ? r.called.length : undefined);
 
   const line = r.outcome === 'checked' ? `UbiSAST: ${r.verdict}.` : `Not checked: ${OUTCOMES[r.outcome][0]}. ${r.detail ?? ''}`;
   if (r.verdict === 'pass' && r.outcome === 'checked') {

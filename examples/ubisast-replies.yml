@@ -1,0 +1,23 @@
+# Copy to .github/workflows/ubisast-replies.yml. It starts the check again when somebody replies "/ubisast false alarm".
+# Optional: without it, the reply counts at the next push, or when you click "Re-run jobs" on the check.
+name: UbiSAST replies
+
+on:
+  pull_request_review_comment:
+    types: [created]
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: write # to start the check again
+  pull-requests: write # to mark the reply as seen
+
+jobs:
+  # Never give this job the name of the check itself. GitHub counts a job that is skipped as passed, so any comment
+  # would then open the way to a merge.
+  start-check-again:
+    if: startsWith(github.event.comment.body, '/ubisast')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: HIPAACKR/ubisast-check/recheck@v1

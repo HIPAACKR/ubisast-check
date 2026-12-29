@@ -54,6 +54,8 @@ outputs:
     description: 'How many of them block.'
   fixed:
     description: 'How many findings the change fixes.'
+  false-alarms:
+    description: 'How many new problems a person called a false alarm on the pull request. They do not block.'
 
 runs:
   using: 'node24'
