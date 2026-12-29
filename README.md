@@ -14,7 +14,8 @@ code, a password or key left in it, a vulnerable package, or a Terraform, Kubern
 
 1. Add the repository in UbiSAST and **scan its main branch once**. The check compares with that scan; without it every
    weakness in a changed file counts as new.
-2. Create an API key with the scope `scan`. Such a key can start and cancel scans and read results, and nothing else.
+2. Create an API key with the scope `scan`. Such a key can start and cancel scans, read results and pass on false
+   alarms of its own checks, and nothing else.
    Save it as the secret `UBISAST_API_KEY`. For Dependabot, save it under the Dependabot secrets too.
 3. Copy [examples/ubisast.yml](examples/ubisast.yml) to `.github/workflows/ubisast.yml` and change the marked lines.
 4. In the branch rules of the main branch, make the job `ubisast` a required check. Without this, a failed check does
@@ -22,6 +23,30 @@ code, a password or key left in it, a vulnerable package, or a Terraform, Kubern
 
 People who can change the workflow file can switch the check off in their own pull request. Give
 `.github/workflows/` an owner in `CODEOWNERS`, or use a required workflow of your organization.
+
+## False alarms
+
+UbiSAST can be wrong. When a problem is none, reply below its comment:
+
+```
+/ubisast false alarm The table name comes from a fixed list, never from the user.
+```
+
+The problem no longer blocks this pull request, and the comment says who called it a false alarm and why. A problem
+without a comment on its line is named by its ID in the conversation; the comment of the check shows the whole command.
+
+- Only people with the role **maintain or admin** in the repository can do this, also on their own pull request. A reply
+  needs a reason, and an edited one does not count, because people who may write can edit the comments of others.
+- It holds for this pull request and this code. When the flagged line changes, or a package gets another known
+  vulnerability, the problem is back.
+- To take it back, delete the reply and run the job again.
+- After the merge, the finding is open in UbiSAST, and its history says that it was called a false alarm. Mark it there
+  once, so it stays closed. The key of the check cannot do that.
+
+The check reads the replies when it runs. Copy [examples/ubisast-replies.yml](examples/ubisast-replies.yml) to
+`.github/workflows/ubisast-replies.yml` to start it right after a reply; without it, click "Re-run jobs" on the check. An
+eye on the reply means it was seen, a confused face that it does not count: the job log says why. **Never give that job
+the name of the check**: GitHub counts a skipped job as passed.
 
 ## Inputs
 
@@ -39,8 +64,9 @@ People who can change the workflow file can switch the check off in their own pu
 
 ## Outputs
 
-`verdict` (`pass` or `block`), `outcome`, `scan-id`, `new`, `blocking` and `fixed`. `outcome` is `checked`, or why
+`verdict` (`pass` or `block`), `outcome`, `scan-id`, `new`, `blocking`, `fixed` and `false-alarms`. `outcome` is `checked`, or why
 the change was not checked. `new`, `blocking` and `fixed` count findings: a package with five vulnerabilities is five.
+`false-alarms` counts problems.
 
 | Outcome | Reason |
 |---|---|

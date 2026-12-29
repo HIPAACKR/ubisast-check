@@ -69,6 +69,11 @@ function tally(list) {
   return each.map(([n, s]) => `${n} ${s}`).join(', ');
 }
 
+const COMMAND = '<code>/ubisast false alarm</code>';
+
+/** What stands on the comment of a problem somebody called a false alarm. One line: the title follows it. */
+export const settled = (p) => `**False alarm, says ${text(p.called.by, 60)}:** ${text(p.called.reason, 500)}`;
+
 /** One problem in full. The first line is its title: it stays when the problem is gone (github.js). */
 export function card(p, r, { inline = false } = {}) {
   const out = [`**${severityOf(p.severity)}: ${text(p.title, 200)}**`, ''];
@@ -95,6 +100,10 @@ export function card(p, r, { inline = false } = {}) {
     cweLink(p.cwe) && `${cweLink(p.cwe)}.`,
   ];
   out.push(`<sub>${foot.filter(Boolean).join(' ')}</sub>`);
+  if (p.blocks) {
+    const how = inline ? `reply ${COMMAND} and why` : `comment ${COMMAND.replace('</code>', ` ${p.key}</code>`)} and why`;
+    out.push('', `<sub>Not a real problem? Someone with the role maintain or admin can ${how}.</sub>`);
+  }
   return out.join('\n');
 }
 
@@ -123,7 +132,7 @@ function answer(r, { full }) {
   } else if (!passed && !change.incomplete.length) {
     out.push(...box('CAUTION', 'UbiSAST answered "block" without a reason this action knows.'));
   } else if (!change.incomplete.length) {
-    out.push(...box('TIP', rest.length ? `**Nothing that blocks.** ${count(rest.length, 'smaller problem')} to look at (${tally(rest) || 'severity unknown'}).` : '**No new problems in this change.**'));
+    out.push(...box('TIP', rest.length ? `**Nothing that blocks.** ${count(rest.length, 'smaller problem')} to look at (${tally(rest) || 'severity unknown'}).` : r.called.length ? '**Nothing that blocks.**' : '**No new problems in this change.**'));
   }
   if (change.incomplete.length) {
     out.push(...box('WARNING', `**The check did not finish${passed ? '' : ', so this is not a pass'}:**`, ...change.incomplete.slice(0, 10).map((l) => `- ${text(l, 400)}`)));
@@ -137,6 +146,12 @@ function answer(r, { full }) {
   if (cards.length && !r.short) {
     const title = onLines && !full ? 'Details of the problems outside the changed lines' : 'Details and fixes';
     out.push(...folded(title, cards.flatMap((p) => [card(p, r), '', '---', '']).slice(0, -2)));
+  }
+  if (r.called.length) {
+    out.push(`**Called a false alarm: ${r.called.length}.** ${r.called.length === 1 ? 'It does' : 'They do'} not block this pull request.`, '');
+    const one = (p) => `- ${p.url ? link(p.url, code(p.place)) : fileLink(p, r.blob)} ${text(p.title, 160)}. ${text(p.called.by, 60)}: ${text(p.called.reason, 500)}`;
+    out.push(...r.called.slice(0, MOST_ROWS).map(one), '');
+    if (r.called.length > MOST_ROWS) out.push(`And ${r.called.length - MOST_ROWS} more.`, '');
   }
   if (change.fixed.length) {
     const names = change.fixed.slice(0, 5).map((f) => text(f.title, 120)).join('; ');

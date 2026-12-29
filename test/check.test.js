@@ -9,7 +9,7 @@ describe('the answer decides the job', at, () => {
   it('passes a clean change and says so in one comment', async () => {
     const r = await run({ answers: [{ status: 'queued' }, { status: 'running', progress: { label: 'Code', percent: 40 } }, ...done()] });
     assert.equal(r.code, 0, r.out);
-    assert.deepEqual(r.outputs, { verdict: 'pass', outcome: 'checked', 'scan-id': r.id, new: '0', blocking: '0', fixed: '0' });
+    assert.deepEqual(r.outputs, { verdict: 'pass', outcome: 'checked', 'scan-id': r.id, new: '0', blocking: '0', fixed: '0', 'false-alarms': '0' });
     assert.equal(r.seen.comments.length, 1);
     assert.match(r.seen.comments[0], /### UbiSAST passed this change\n\n> \[!TIP\]\n> \*\*No new problems in this change\.\*\*/);
     assert.match(r.out, /Code, 40%/);

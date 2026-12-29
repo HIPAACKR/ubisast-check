@@ -43,18 +43,18 @@ export function unzip(buffer) {
   return out;
 }
 
-const read = async (req) => {
+export const read = async (req) => {
   const parts = [];
   for await (const c of req) parts.push(c);
   return Buffer.concat(parts);
 };
-const listen = (handler) =>
+export const listen = (handler) =>
   new Promise((resolve) => {
     const s = createServer(handler).listen(0, '127.0.0.1', () =>
       resolve({ url: `http://127.0.0.1:${s.address().port}`, close: () => (s.closeAllConnections(), s.close()) }),
     );
   });
-const send = (res, status, body, headers = {}) => {
+export const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 };
@@ -87,6 +87,36 @@ export const change = (more = {}) => ({
   ...more,
 });
 
+/** Roles and edits as GitHub tells them. True when the request was one of these. */
+export async function people(req, res, url, { roles, edits }) {
+  const login = /\/collaborators\/([^/]+)\/permission$/.exec(url.pathname)?.[1];
+  if (login) {
+    const role = roles[decodeURIComponent(login)];
+    if (typeof role === 'number') send(res, role, {});
+    else if (!role) send(res, 404, {});
+    // "maintain" reads as "write" in the old field, as on GitHub.
+    else send(res, 200, { permission: role === 'maintain' ? 'write' : role, role_name: role, user: { permissions: { maintain: ['maintain', 'admin'].includes(role) } } });
+    return true;
+  }
+  if (url.pathname === '/graphql') {
+    const { variables } = JSON.parse((await read(req)).toString());
+    if (edits === 'broken') send(res, 200, { errors: [{ message: 'no' }], data: { node: null } });
+    else send(res, 200, { data: { node: { id: variables.id, lastEditedAt: edits[variables.id] ?? null } } });
+    return true;
+  }
+  return false;
+}
+/** What the server does with false alarms: the findings move, and it answers again. */
+const without = (c, said, blockOn) => {
+  const reasons = new Map(said.map((f) => [f.fingerprint, f.reason]));
+  const left = c.new.filter((f) => !reasons.has(f.fingerprint));
+  const blocking = left.filter((f) => ['critical', 'high'].includes(f.severity)).length;
+  return {
+    ...c, new: left, blocking, block_on: blockOn, verdict: blocking || c.incomplete.length ? 'block' : 'pass',
+    false_alarms: c.new.filter((f) => reasons.has(f.fingerprint)).map((f) => ({ ...f, reason: reasons.get(f.fingerprint) })),
+  };
+};
+
 /** Run the action. `answers` are the bodies of GET /v1/scans/{id}, the last one repeated; numbers are bare statuses. */
 export async function run({
   files = { 'app/db.py': 'x = 1\n', 'README.md': 'hi\n' },
@@ -100,6 +130,9 @@ export async function run({
   lineComments = [],
   lineStatus = 200,
   report = 404,
+  roles = {},
+  edits = {},
+  falseAlarmStatus = 200,
   inputs = {},
   event = {},
   eventName = 'pull_request',
@@ -107,7 +140,7 @@ export async function run({
   killAfterStart = false,
 } = {}) {
   const r = repo(files, setup);
-  const seen = { starts: [], polls: 0, cancels: 0, comments: [], patched: [], reviews: [], lines: [], keys: new Set() };
+  const seen = { starts: [], polls: 0, cancels: 0, comments: [], patched: [], reviews: [], lines: [], keys: new Set(), falseAlarms: [] };
   const id = '11111111-2222-3333-4444-555555555555';
   let started;
   const startedOnce = new Promise((resolve) => (started = resolve));
@@ -128,6 +161,13 @@ export async function run({
       seen.cancels += 1;
       return send(res, 200, { id, status: 'cancelled' });
     }
+    if (req.method === 'PUT' && req.url.endsWith('/false-alarms')) {
+      const { findings } = JSON.parse((await read(req)).toString());
+      seen.falseAlarms.push(findings);
+      const done = answers.at(-1);
+      if (falseAlarmStatus !== 200) return send(res, falseAlarmStatus, error('not_found'));
+      return send(res, 200, { id, is_check: true, error_code: '', ...done, change: without(done.change, findings, 'high') });
+    }
     if (req.url.endsWith('/report')) {
       return typeof report === 'number' ? send(res, report, error('no_report')) : send(res, 200, { findings: report });
     }
@@ -138,6 +178,7 @@ export async function run({
   });
   const github = await listen(async (req, res) => {
     const url = new URL(req.url, 'http://x');
+    if (await people(req, res, url, { roles, edits })) return undefined;
     if (url.pathname.endsWith('/files')) {
       const page = Number(url.searchParams.get('page'));
       return send(res, changedStatus, changedStatus === 200 ? changed.slice((page - 1) * 100, page * 100) : {});
@@ -199,7 +240,7 @@ export async function run({
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: temp, TEMP: temp, TMPDIR: temp,
     ...Object.fromEntries(Object.entries(all).map(([k, v]) => [`INPUT_${k.toUpperCase()}`, v])),
-    GITHUB_API_URL: github.url, GITHUB_SERVER_URL: 'https://github.example', GITHUB_REPOSITORY: 'acme/app', GITHUB_EVENT_NAME: eventName, GITHUB_WORKSPACE: r.dir,
+    GITHUB_API_URL: github.url, GITHUB_GRAPHQL_URL: `${github.url}/graphql`, GITHUB_RUN_ID: '4242', GITHUB_SERVER_URL: 'https://github.example', GITHUB_REPOSITORY: 'acme/app', GITHUB_EVENT_NAME: eventName, GITHUB_WORKSPACE: r.dir,
     GITHUB_SHA: sha ?? r.head, GITHUB_WORKFLOW: 'security', GITHUB_JOB: 'ubisast', RUNNER_TEMP: temp,
     GITHUB_EVENT_PATH: file('event.json', JSON.stringify(eventName === 'push' ? {} : { pull_request: pr })),
     GITHUB_OUTPUT: file('output'), GITHUB_STATE: file('state'), GITHUB_STEP_SUMMARY: file('summary'),
