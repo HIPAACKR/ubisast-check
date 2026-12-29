@@ -45,7 +45,9 @@ without a comment on its line is named by its ID in the conversation; the commen
 
 The check reads the replies when it runs. Copy [examples/ubisast-replies.yml](examples/ubisast-replies.yml) to
 `.github/workflows/ubisast-replies.yml` to start it right after a reply; without it, click "Re-run jobs" on the check. An
-eye on the reply means it was seen, a confused face that it does not count: the job log says why. **Never give that job
+eye on the reply means it was seen, a confused face that it does not count: the job log says why. No sign at all means
+that the pull request is older than this workflow: GitHub takes the workflow from the pull request, so update its branch
+once. The reply then counts without another one. **Never give that job
 the name of the check**: GitHub counts a skipped job as passed.
 
 ## Inputs
