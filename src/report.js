@@ -35,21 +35,21 @@ const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function headline(r) {
   if (r.outcome !== 'checked') {
-    return r.blockOn === 'never'
-      ? `Not checked: ${OUTCOMES[r.outcome][0]}`
-      : `Blocked, not checked: ${OUTCOMES[r.outcome][0]}`;
+    const why = OUTCOMES[r.outcome][0];
+    return r.blockOn === 'never' ? `UbiSAST did not check this change: ${why}` : `UbiSAST blocked this change, it was not checked: ${why}`;
   }
   const { change } = r;
   if (r.verdict === 'pass') {
-    if (change.new.length) return `Passed, ${count(change.new.length, 'new finding')} to look at`;
-    return change.incomplete.length ? 'Not fully checked' : 'Passed, no new findings';
+    if (change.incomplete.length) return 'UbiSAST could not check all of this change';
+    if (change.new.length) return `UbiSAST passed this change: ${count(change.new.length, 'new finding')} to look at`;
+    return 'UbiSAST passed this change: no new findings';
   }
-  if (change.blocking) return `Blocked: ${count(change.blocking, 'new finding')} at ${r.blockOn} or above`;
-  return 'Blocked: the check did not finish';
+  if (change.blocking) return `UbiSAST blocked this change: ${count(change.blocking, 'new finding')} at ${r.blockOn} or above`;
+  return 'UbiSAST blocked this change: the check did not finish';
 }
 
 export function markdown(r) {
-  const out = [`## UbiSAST: ${text(headline(r))}`, ''];
+  const out = [`## ${text(headline(r))}`, ''];
   const foot = [];
   if (r.outcome !== 'checked') {
     if (r.detail) out.push(text(r.detail, 600), '');

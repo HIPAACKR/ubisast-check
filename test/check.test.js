@@ -11,7 +11,7 @@ describe('the answer decides the job', at, () => {
     assert.equal(r.code, 0, r.out);
     assert.deepEqual(r.outputs, { verdict: 'pass', outcome: 'checked', 'scan-id': r.id, new: '0', blocking: '0', fixed: '0' });
     assert.equal(r.seen.comments.length, 1);
-    assert.match(r.seen.comments[0], /## UbiSAST: Passed, no new findings/);
+    assert.match(r.seen.comments[0], /## UbiSAST passed this change: no new findings/);
     assert.match(r.out, /Code, 40%/);
     assert.equal(r.seen.cancels, 0);
     assert.equal(r.form.check, 'true');
@@ -30,7 +30,7 @@ describe('the answer decides the job', at, () => {
     assert.match(r.out, /::error file=app\/db.py,line=7,endLine=8,title=UbiSAST%2C high::SQL built from user input%0AUse query parameters\./);
     assert.match(r.out, /::warning file=app\/e.py,line=2,title=UbiSAST%2C low::/);
     const c = r.seen.comments[0];
-    assert.match(c, /Blocked: 1 new finding at high or above/);
+    assert.match(c, /## UbiSAST blocked this change: 1 new finding at high or above/);
     assert.ok(c.indexOf('SQL built') < c.indexOf('Verbose error'), 'worst first');
     assert.match(c, /Not confirmed yet/);
     assert.match(c, /Fixed by this change: 1 \(Old MD5\)/);
@@ -41,18 +41,18 @@ describe('the answer decides the job', at, () => {
   it('blocks when a tool did not finish', async () => {
     const r = await run({ answers: done({ verdict: 'block', incomplete: ['ai_review did not finish (3 files: time limit)'] }) });
     assert.equal(r.code, 1);
-    assert.match(r.seen.comments[0], /Blocked: the check did not finish/);
+    assert.match(r.seen.comments[0], /## UbiSAST blocked this change: the check did not finish/);
     assert.match(r.seen.comments[0], /ai&#95;review did not finish/);
   });
 
   it('only reports with block-on never, also when nothing was checked', async () => {
     const r = await run({ inputs: { 'block-on': 'never' }, answers: done({ block_on: 'never', new: [finding()] }) });
     assert.equal(r.code, 0);
-    assert.match(r.seen.comments[0], /Passed, 1 new finding to look at/);
+    assert.match(r.seen.comments[0], /UbiSAST passed this change: 1 new finding to look at/);
     const down = await run({ inputs: { 'block-on': 'never' }, answers: [{ status: 'failed', error_code: 'timed_out' }] });
     assert.equal(down.code, 0);
     assert.equal(down.outputs.verdict, 'block');
-    assert.match(down.seen.comments[0], /## UbiSAST: Not checked/);
+    assert.match(down.seen.comments[0], /## UbiSAST did not check this change/);
   });
 });
 
@@ -94,7 +94,7 @@ describe('no answer is never a pass', at, () => {
       assert.equal(r.code, 1, r.out);
       assert.equal(r.outputs.outcome, outcome, r.out);
       assert.equal(r.outputs.verdict, 'block');
-      assert.match(r.summary, /## UbiSAST: Blocked, not checked/);
+      assert.match(r.summary, /## UbiSAST blocked this change, it was not checked/);
       if (words) assert.match(r.summary, words);
       const stopped = ['timeout', 'unreachable'].includes(outcome) && r.outputs['scan-id'];
       assert.equal(r.seen.cancels, stopped ? 1 : 0);
@@ -119,7 +119,7 @@ describe('getting through', at, () => {
     const r = await run({ commentStatus: 403 });
     assert.equal(r.code, 0);
     assert.match(r.out, /::warning::The comment could not be written \(HTTP 403\)/);
-    assert.match(r.summary, /Passed/);
+    assert.match(r.summary, /passed this change/);
   });
 
   it('writes no comment when told so', async () => {
