@@ -142,7 +142,7 @@ function answer(r, { full }) {
     out.push(`✅ **Fixed by this change: ${change.fixed.length}** (${names}${change.fixed.length > 5 ? '; …' : ''})`, '');
   }
   if (change.elsewhere) {
-    out.push(`${capital(count(change.elsewhere, 'more problem'))} in files this change does not touch. They do not block.`, '');
+    out.push(`${capital(count(change.elsewhere, 'more problem'))} in files this change does not touch, ${change.elsewhere === 1 ? 'it does' : 'they do'} not block.`, '');
   }
   return out;
 }

@@ -35,7 +35,7 @@ describe('the answer decides the job', at, () => {
     assert.ok(c.indexOf('SQL built') < c.indexOf('Verbose error'), 'worst first');
     assert.match(c, /Not confirmed yet/);
     assert.match(c, /Fixed by this change: 1\*\* \(Old MD5\)/);
-    assert.match(c, /2 more problems in files this change does not touch/);
+    assert.match(c, /2 more problems in files this change does not touch, they do not block\./);
     assert.equal(r.outputs.blocking, '1');
   });
 
