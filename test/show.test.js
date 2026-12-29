@@ -71,7 +71,7 @@ describe('comments on the lines of the change', at, () => {
     assert.match(code.body, /- Line 5: <code>item = request\.args\.get&#40;/);
     assert.ok(code.body.includes('```suggestion\n        "SELECT id FROM orders WHERE item LIKE ?",\n        (f"%{item}%",),\n```'), code.body);
     assert.match(code.body, /Read it before you use it/);
-    for (const c of r.seen.lines) assert.match(c.body, /<b>Found by UbiSAST\.<\/b> Blocks this pull request\./);
+    for (const c of r.seen.lines) assert.match(c.body, /<sub>\*\*Found by UbiSAST\.\*\* Blocks this pull request\./);
     assert.deepEqual([reqs.path, reqs.line], ['requirements.txt', 2]);
     assert.match(reqs.body, /pyyaml 5\.3 has 2 known vulnerabilities/);
     assert.match(reqs.body, /Upgrade pyyaml to 5\.4 or later\./);
